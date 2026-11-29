@@ -18,6 +18,8 @@ Built on a 1.8" AMOLED touchscreen ESP32‑S3. No cloud. No app account. Your va
 
 > **SecureKey** is a DIY [hardware password manager](https://en.wikipedia.org/wiki/Password_manager) — a tiny touchscreen "keyboard emulator." Pick an entry, tap a field, and the device types it into whatever it's plugged into (PC over USB‑C) or paired with (phone/laptop over Bluetooth). Because it presents itself as a **HID keyboard**, it works on any OS with zero drivers, zero browser extensions, and zero software installed. The secrets live in flash on the device, behind a PIN — never synced, never uploaded.
 
+> **This branch targets the Waveshare ESP32-S3-Touch-AMOLED-1.8 V2** (`CO5300` display + `CST820` touch). It is not compatible with the original V1/MaTouch `SH8601` + `FT3168` pin map without changes.
+
 <p align="center">
   <img src="docs/img/showcase.svg" alt="SecureKey on-device screens — Lock, Home, and password Detail" width="100%">
   <br><sub><i>Illustrative renders of the on‑device UI · 368 × 448 AMOLED</i></sub>
@@ -90,27 +92,43 @@ flowchart LR
 
 | Part | Detail |
 |------|--------|
-| **Board** | [MaTouch ESP32‑S3 1.8" AMOLED (FT3168)](https://www.makerfabs.com/) — ESP32‑S3 R8 |
+| **Board** | [Waveshare ESP32-S3-Touch-AMOLED-1.8 V2](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.8) — ESP32‑S3 R8 |
 | **MCU** | ESP32‑S3, dual‑core, **8 MB OPI PSRAM**, **16 MB flash** |
-| **Display** | 1.8" AMOLED, **368 × 448**, SH8601 controller over **QSPI** |
-| **Touch** | FT3168 capacitive, I²C |
-| **LED** | WS2812 (single RGB pixel) — status feedback |
+| **Display** | 1.8" AMOLED, **368 × 448**, CO5300 controller over **QSPI** |
+| **Touch** | CST820 capacitive, I²C at `0x15` |
+| **Reset/power** | TCA9554 I/O expander at `0x20` |
 | **USB** | USB‑C, native ESP32‑S3 (USB‑OTG / TinyUSB) |
 | **Power** | USB‑C, optional 3.7 V LiPo |
+
+### Waveshare V2 pin map
+
+The V2 port uses the Waveshare pin assignment, not the original MaTouch assignment:
+
+| Signal | GPIO |
+|---|---:|
+| LCD CS / SCLK | 12 / 11 |
+| LCD SDIO0–3 | 4 / 5 / 6 / 7 |
+| I²C SDA / SCL | 15 / 14 |
+| Touch interrupt | 21 |
+| TCA9554 | `0x20` |
+
+The CO5300 requires a **16-pixel column offset**, already configured in this branch.
 
 ---
 
 ## 🚀 Quick start
 
-### 1. Install the toolchain (use these **exact** versions)
+This branch has been compile-tested with Arduino IDE 2.3.x and Arduino-ESP32 2.0.16.
+
+### 1. Install the toolchain
 
 | Tool | Version | Where |
 |------|---------|-------|
 | Arduino IDE | 2.3.x | [arduino.cc](https://www.arduino.cc/en/software) |
 | `esp32` boards core | **2.0.16** | Boards Manager — do **not** use 3.x |
-| GFX Library for Arduino | **1.3.7** | Library Manager |
+| Arduino_GFX | a version containing `Arduino_CO5300` | Waveshare bundle or Library Manager |
 | NimBLE‑Arduino | **1.4.3** | Library Manager — do **not** use 2.x |
-| ESP32 BLE Keyboard (T‑vK) | latest | Library Manager *(+ 2 small patches, below)* |
+| ESP32 BLE Keyboard (T‑vK) | latest | GitHub repository *(+ 2 small patches, below)* |
 | Adafruit NeoPixel | latest | Library Manager |
 
 Add this Boards Manager URL first (**File → Preferences → Additional URLs**):
@@ -118,7 +136,7 @@ Add this Boards Manager URL first (**File → Preferences → Additional URLs**)
 https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
 ```
 
-### 2. Patch the BLE keyboard library (two one‑line edits)
+### 2. Install and patch the BLE keyboard library (two one-line edits)
 
 The stock **ESP32 BLE Keyboard** ships with the heavyweight Bluedroid backend and MITM‑required pairing, which break USB+BLE coexistence and silent‑fail on Windows/Android. In your `…/Arduino/libraries/ESP32_BLE_Keyboard/` copy:
 
@@ -132,6 +150,15 @@ The stock **ESP32 BLE Keyboard** ships with the heavyweight Bluedroid backend an
 + BLEDevice::setSecurityAuth(true, false, true);   // SC "Just Works" pairing
 ```
 
+If the downloaded SecureKey archive does not contain a `libraries/` folder, install the libraries manually into:
+
+```text
+~/Documents/Arduino/libraries/Arduino_GFX
+~/Documents/Arduino/libraries/ESP32_BLE_Keyboard
+```
+
+The GFX library must provide both `Arduino_CO5300` and `Display_Brightness()`.
+
 ### 3. Arduino IDE board settings (Tools menu)
 
 ```
@@ -141,10 +168,11 @@ Flash Size:         16MB (128Mb)
 Partition Scheme:   16M Flash (3MB APP/9.9MB FATFS)
 USB CDC On Boot:    Enabled
 USB Mode:           USB-OTG (TinyUSB)               ← REQUIRED for USB HID typing
-Upload Mode:        UART0 / Hardware CDC
 CPU Frequency:      240MHz
 Flash Mode:         QIO 80MHz
 ```
+
+For upload, hold **BOOT** while powering the board on or reconnecting USB, then select the newly appearing port. The other side button is **PWR**, not RESET.
 
 ### 4. Flash
 
@@ -220,7 +248,7 @@ Wrong PINs trigger an **escalating, persisted** lockout (30 s → 60 s → 2 m �
 Bulk data entry on a touchscreen is painful, so Settings can launch a **SoftAP + captive‑portal web app**. You join its Wi‑Fi, open the page, enter a one‑time code, and paste a CSV (Chrome/Google password exports auto‑detected) or export your vault. Every entry requires title + username + password — enforced both in the browser and server‑side.
 
 ### ✋ Drag‑to‑rearrange home (touch state machine)
-The FT3168 driver feeds a tap/drag/swipe state machine. A **long‑press** on a home tile lifts it; it follows your finger; on release it drops into the nearest slot and the others shuffle to make room. The arrangement is saved to NVS and validated as a permutation on load.
+The CST820 driver feeds a tap/drag/swipe state machine. A **long‑press** on a home tile lifts it; it follows your finger; on release it drops into the nearest slot and the others shuffle to make room. The arrangement is saved to NVS and validated as a permutation on load.
 
 ### 🎨 Rendering on pure‑black AMOLED
 The UI is hand‑drawn into a **double‑buffered canvas** in PSRAM and flushed over QSPI — no LVGL, no flicker. Because AMOLED black is truly off, the theme leans into **glow halos** (banded radial gradients), color **letter‑avatars**, and a blue/red accent system on black.
@@ -239,7 +267,7 @@ The UI is hand‑drawn into a **double‑buffered canvas** in PSRAM and flushed 
 ├── hid_ble.cpp              BLE-HID keyboard (NimBLE) + @ fix     ← isolated translation unit
 │
 ├── storage.ino             FFat binary DB: append/load/delete/update/seed
-├── touch_input.ino         FT3168 reader + tap/drag/swipe/long-press state machine
+├── touch_input.ino         CST820 reader + tap/drag/swipe/long-press state machine
 ├── gfx_lib.ino             Drawing helpers: text, icons, glow, avatars, status/nav bars
 ├── keyboard.ino            On-screen keyboard (search + add/edit)
 │
@@ -296,7 +324,7 @@ Contributions, bug reports, and hardware ports are welcome — see **[CONTRIBUTI
 
 ## 🙌 Credits
 
-- [Makerfabs](https://www.makerfabs.com/) — MaTouch ESP32‑S3 AMOLED hardware
+- [Waveshare](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.8) — ESP32‑S3-Touch-AMOLED-1.8 V2 hardware
 - [moononournation/Arduino_GFX](https://github.com/moononournation/Arduino_GFX) — display driver
 - [h2zero/NimBLE‑Arduino](https://github.com/h2zero/NimBLE-Arduino) — lightweight BLE stack
 - [T‑vK/ESP32‑BLE‑Keyboard](https://github.com/T-vK/ESP32-BLE-Keyboard) — BLE HID keyboard
