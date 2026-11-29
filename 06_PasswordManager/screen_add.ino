@@ -79,28 +79,14 @@ static void saveNewRecord() {
       if (passwordIndex[i].id > maxId) maxId = passwordIndex[i].id;
     addRec.id      = maxId + 1;
     addRec.deleted = 0;
-    Serial.printf("[ADD] Saving new id=%u title='%s' user='%s' pass='%s' url='%s'\n",
-                  addRec.id, addRec.title, addRec.username,
-                  addRec.password, addRec.url);
+    Serial.printf("[ADD] Saving new id=%u title='%s' user='%s' url='%s'\n",
+                  addRec.id, addRec.title, addRec.username, addRec.url);
     dbAppend(addRec);
   } else {
-    // Edit — rewrite db replacing the matching record
-    File src = FFat.open("/db.bin", "r");
-    File dst = FFat.open("/db_tmp.bin", "w");
-    PassRecord rec;
-    while (src.available() >= RECORD_SIZE) {
-      src.read((uint8_t *)&rec, RECORD_SIZE);
-      if (rec.id == editingId) {
-        addRec.id      = editingId;
-        addRec.deleted = 0;
-        dst.write((uint8_t *)&addRec, RECORD_SIZE);
-      } else {
-        dst.write((uint8_t *)&rec, RECORD_SIZE);
-      }
-    }
-    src.close(); dst.close();
-    FFat.remove("/db.bin");
-    FFat.rename("/db_tmp.bin", "/db.bin");
+    // Edit — replace the matching authenticated record.
+    addRec.id      = editingId;
+    addRec.deleted = 0;
+    dbUpdate(editingId, addRec);
   }
   dbLoadIndex();
   ledSet(0x00FF00, 350);

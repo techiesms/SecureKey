@@ -87,6 +87,14 @@ static void cpProcess() {
     strcpy(cpNew, cpBuf); cpStep = 2; cpLen = 0; cpBuf[0] = 0;
   } else {                                 // confirm
     if (strcmp(cpBuf, cpNew) == 0) {
+      showCryptoProgress("AES key protection update...");
+      if (!dbRekey(cpNew)) {
+        cpShake = millis() + 500;
+        cpStep = 0; cpLen = 0; cpBuf[0] = 0; cpNew[0] = 0;
+        ledSet(0xFF0000, 600);
+        drawChgPin();
+        return;
+      }
       strncpy(settings.pin, cpNew, 4); settings.pin[4] = 0;
       saveSettings();
       gfx->fillScreen(C_BLACK); drawStatusBar();

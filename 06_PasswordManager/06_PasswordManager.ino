@@ -70,6 +70,7 @@ extern "C" {
 #include <Preferences.h>
 #include "pin_config.h"
 #include "theme.h"
+#include "vault_crypto.h"
 #include "esp_system.h"     // esp_reset_reason() — logged at boot
 
 // HID transports are isolated to hid_usb.cpp / hid_ble.cpp — see above
@@ -266,6 +267,7 @@ void drawFlash();     void onTapFlash(int16_t,int16_t);
 void drawDevices();   void onTapDevices(int16_t,int16_t);   void devicesInit();
 void drawAll();
 void drawStatusBar();
+void showCryptoProgress(const char *message);
 void pollTouch();
 void popToLock();
 void screenSleep();
@@ -290,13 +292,37 @@ void bleConnectGate();                         // on-device Accept/Reject/Block 
 // before the definitions (storage.ino).
 void dbSeed();
 void dbLoadIndex();
+bool dbUnlock(const char *passphrase);
+bool dbRekey(const char *newPassphrase);
+void dbLock();
 bool dbAppend(const PassRecord &rec);
+bool dbUpdate(uint16_t id, const PassRecord &rec);
 bool dbLoadRecord(uint16_t id, PassRecord &out);
 
 // PIN lockout helpers (defined later in this file)
 void pinRegisterFail();
 void pinRegisterSuccess();
 uint32_t pinLockRemaining();    // seconds left, 0 if unlocked
+
+void showCryptoProgress(const char *message) {
+  gfx->fillScreen(C_BLACK);
+  drawStatusBar();
+  textCenter(STATUS_H + 92, "SECURE VAULT", 3, C_WHITE);
+  if (strstr(message, "protection")) {
+    textCenter(STATUS_H + 140, "AES KEY PROTECTION", 2, C_BLUE);
+    textCenter(STATUS_H + 168, "IN PROGRESS...", 2, C_BLUE);
+  } else {
+    textCenter(STATUS_H + 140, "AES DECRYPTION", 2, C_BLUE);
+    textCenter(STATUS_H + 168, "IN PROGRESS...", 2, C_BLUE);
+  }
+  textCenter(STATUS_H + 210, "Please wait...", 1, C_GRAY_4);
+  flushScreen();
+}
+
+bool unlockVaultWithProgress() {
+  showCryptoProgress("AES decryption in progress...");
+  return dbUnlock(settings.pin);
+}
 
 // ── Screen dispatch ──────────────────────────────────────────────────
 void drawAll() {
@@ -371,6 +397,7 @@ void popNav() {
 }
 
 void popToLock() {
+  dbLock();
   homeExitReorder();         // never leave the home in arrange mode
   navTop = 0;
   navStack[0] = SCR_LOCK;
@@ -817,8 +844,7 @@ void setup() {
   if (!FFat.begin(true)) {
     Serial.println("ERROR: FFat mount failed");
   } else {
-    dbLoadIndex();
-    Serial.printf("[DB] %u passwords loaded\n", passwordCount);
+    Serial.println("[DB] Vault remains locked until the PIN is verified");
   }
 
   // Keep the logo a beat (it's been up during init), play the booting dots,
@@ -866,6 +892,7 @@ void setup() {
 // through them left the FT3168 wedged ("touch randomly stops working" in QA).
 // All touch is ignored while off (see dispatchTap); only the button wakes.
 void screenSleep() {
+  dbLock();
   homeExitReorder();
   navTop = 0; navStack[0] = SCR_LOCK; current = SCR_LOCK; pinLen = 0;
   drawAll();

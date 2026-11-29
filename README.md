@@ -238,8 +238,8 @@ sequenceDiagram
 ### 🔑 The Android `@`→`"` fix
 HID sends key *positions*, not characters. On a host set to a UK/Android layout, `Shift+2` is `"` (not `@`), and `@` lives on `Shift+'`. The **Android @ Fix** toggle swaps those two keycodes on the BLE path so symbols land correctly — the classic US↔UK keyboard difference, solved in firmware.
 
-### 🗂️ Storage: flat binary + PSRAM index
-The vault is **fixed‑size 256‑byte records** appended to a single FFat file (`db.bin`). At boot a compact 64‑byte **index** per entry is loaded into **PSRAM**, so searching, sorting, and scrolling never touch flash. Deletes are tombstoned; edits rewrite in place. This scales to **30,000 entries** (≈1.9 MB index in PSRAM, ≈7.3 MB on the 9 MB FAT partition).
+### 🗂️ Storage: authenticated vault + PSRAM index
+The vault stores each fixed‑size 256‑byte record inside an authenticated AES‑256‑GCM envelope in the FFat file (`db.bin`). Each envelope has its own random nonce and authentication tag. At boot the compact 64‑byte **index** per entry is loaded into **PSRAM** only after the PIN unlocks the vault. Deletes are tombstoned; edits rewrite in place. This scales to **30,000 entries**.
 
 ### 🛡️ PIN lockout backoff
 Wrong PINs trigger an **escalating, persisted** lockout (30 s → 60 s → 2 m → 5 m). The fail count lives in NVS, so power‑cycling doesn't reset the penalty — a brute‑force attacker can't just yank power to retry instantly.
@@ -294,9 +294,10 @@ The UI is hand‑drawn into a **double‑buffered canvas** in PSRAM and flushed 
 - Vault is **offline** and PIN‑gated; the screen locks on idle and on the physical button.
 - Brute‑force PIN backoff persists across reboots.
 - Bluetooth typing requires **explicit on‑device approval** per connection.
+- The database encryption key is a randomly generated 256-bit key. The PIN protects a separate AES-GCM-wrapped copy of that key; it is not the database key itself.
 
 **What it does *not* do yet** (PRs very welcome 🙏)
-- 🔓 The vault on flash is **not yet encrypted at rest**. A determined attacker with physical access and a flash reader could dump it. Roadmap: AES‑256 with a key derived from the PIN, plus ESP32 **Flash Encryption** + **Secure Boot v2**.
+- 🔓 ESP32 **Flash Encryption** and **Secure Boot v2** are not enabled yet. Without them, an attacker with sufficiently deep physical access may still inspect or modify flash/NVS contents.
 - The default PIN is `1234` — change it.
 
 Treat this as a **strong DIY / learning project**, not a certified security product. See the roadmap.
@@ -306,7 +307,7 @@ Treat this as a **strong DIY / learning project**, not a certified security prod
 ## 🛣️ Roadmap
 
 - [x] Touch UI, vault, USB + BLE HID, Wi‑Fi import, drag‑reorder
-- [ ] **AES‑256 encrypted vault** (key derived from PIN)
+- [x] **AES‑256-GCM encrypted vault** with a random database key and PIN-protected key wrapper
 - [ ] **Flash Encryption + Secure Boot v2** (one‑way fuses, release mode)
 - [ ] **TOTP / 2FA** code generator (HMAC‑SHA1)
 - [ ] **FIDO2 / WebAuthn** passkey (ECC P‑256)
