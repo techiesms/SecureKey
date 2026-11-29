@@ -87,7 +87,7 @@ static void cpProcess() {
     strcpy(cpNew, cpBuf); cpStep = 2; cpLen = 0; cpBuf[0] = 0;
   } else {                                 // confirm
     if (strcmp(cpBuf, cpNew) == 0) {
-      showCryptoProgress("AES re-encryption in progress...");
+      showCryptoProgress("AES key protection update...");
       if (!dbRekey(cpNew)) {
         cpShake = millis() + 500;
         cpStep = 0; cpLen = 0; cpBuf[0] = 0; cpNew[0] = 0;

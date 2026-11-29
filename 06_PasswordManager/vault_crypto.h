@@ -26,10 +26,12 @@ static_assert(sizeof(VaultRecordEnvelope) == 296,
               "VaultRecordEnvelope layout must remain stable");
 
 bool vaultCryptoUnlock(const char *passphrase);
-bool vaultCryptoBeginRekey(const char *passphrase);
+bool vaultCryptoIsLegacyKey();
+bool vaultCryptoBeginRandomMigration();
 bool vaultCryptoEncryptPending(const PassRecord &record, VaultRecordEnvelope &envelope);
-void vaultCryptoCommitRekey();
-void vaultCryptoAbortRekey();
+bool vaultCryptoCommitRandomMigration(const char *pin);
+void vaultCryptoAbortRandomMigration();
+bool vaultCryptoChangePin(const char *newPin);
 void vaultCryptoLock();
 bool vaultCryptoIsUnlocked();
 bool vaultCryptoEncrypt(const PassRecord &record, VaultRecordEnvelope &envelope);

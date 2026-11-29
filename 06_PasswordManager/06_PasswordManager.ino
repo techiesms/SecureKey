@@ -308,8 +308,8 @@ void showCryptoProgress(const char *message) {
   gfx->fillScreen(C_BLACK);
   drawStatusBar();
   textCenter(STATUS_H + 92, "SECURE VAULT", 3, C_WHITE);
-  if (strstr(message, "re-encryption")) {
-    textCenter(STATUS_H + 140, "AES RE-ENCRYPTION", 2, C_BLUE);
+  if (strstr(message, "protection")) {
+    textCenter(STATUS_H + 140, "AES KEY PROTECTION", 2, C_BLUE);
     textCenter(STATUS_H + 168, "IN PROGRESS...", 2, C_BLUE);
   } else {
     textCenter(STATUS_H + 140, "AES DECRYPTION", 2, C_BLUE);

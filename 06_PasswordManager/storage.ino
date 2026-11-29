@@ -60,26 +60,12 @@ static bool dbMigrateLegacyPlaintext() {
   return FFat.rename(DB_TMP_PATH, DB_PATH);
 }
 
-bool dbUnlock(const char *passphrase) {
-  if (!vaultCryptoUnlock(passphrase)) return false;
-  if (!dbMigrateLegacyPlaintext()) {
-    vaultCryptoLock();
-    return false;
-  }
-  dbLoadIndex();
-  return true;
-}
+static bool dbMigrateToRandomKey(const char *pin) {
+  if (!vaultCryptoIsLegacyKey()) return true;
+  if (!vaultCryptoBeginRandomMigration()) return false;
 
-void dbLock() {
-  passwordCount = 0;
-  vaultCryptoLock();
-}
-
-bool dbRekey(const char *newPassphrase) {
-  if (!vaultCryptoIsUnlocked() || !vaultCryptoBeginRekey(newPassphrase)) return false;
   if (!FFat.exists(DB_PATH)) {
-    vaultCryptoCommitRekey();
-    return true;
+    return vaultCryptoCommitRandomMigration(pin);
   }
 
   File src = FFat.open(DB_PATH, "r");
@@ -87,7 +73,7 @@ bool dbRekey(const char *newPassphrase) {
   if (!src || !dst) {
     if (src) src.close();
     if (dst) dst.close();
-    vaultCryptoAbortRekey();
+    vaultCryptoAbortRandomMigration();
     return false;
   }
 
@@ -109,7 +95,7 @@ bool dbRekey(const char *newPassphrase) {
 
   if (!ok) {
     FFat.remove(DB_TMP_PATH);
-    vaultCryptoAbortRekey();
+    vaultCryptoAbortRandomMigration();
     return false;
   }
 
@@ -119,13 +105,41 @@ bool dbRekey(const char *newPassphrase) {
     FFat.remove(DB_PATH);
     FFat.rename(DB_BACKUP_PATH, DB_PATH);
     FFat.remove(DB_TMP_PATH);
-    vaultCryptoAbortRekey();
+    vaultCryptoAbortRandomMigration();
+    return false;
+  }
+
+  if (!vaultCryptoCommitRandomMigration(pin)) {
+    FFat.remove(DB_PATH);
+    FFat.rename(DB_BACKUP_PATH, DB_PATH);
+    vaultCryptoAbortRandomMigration();
     return false;
   }
   FFat.remove(DB_BACKUP_PATH);
-  vaultCryptoCommitRekey();
+  return true;
+}
+
+bool dbUnlock(const char *passphrase) {
+  if (!vaultCryptoUnlock(passphrase)) return false;
+  if (!dbMigrateLegacyPlaintext()) {
+    vaultCryptoLock();
+    return false;
+  }
+  if (!dbMigrateToRandomKey(passphrase)) {
+    vaultCryptoLock();
+    return false;
+  }
   dbLoadIndex();
   return true;
+}
+
+void dbLock() {
+  passwordCount = 0;
+  vaultCryptoLock();
+}
+
+bool dbRekey(const char *newPassphrase) {
+  return vaultCryptoChangePin(newPassphrase);
 }
 
 // ── Helpers ──────────────────────────────────────────────────
