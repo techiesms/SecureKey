@@ -9,13 +9,20 @@
 // =============================================================
 
 static uint8_t  cpStep = 0;          // 0=current, 1=new, 2=confirm
-static char     cpBuf[5]  = {0};
+static char     cpBuf[9]  = {0};
 static uint8_t  cpLen     = 0;
-static char     cpNew[5]  = {0};
+static char     cpNew[9]  = {0};
 static uint32_t cpShake   = 0;
+static bool     strictSetupInProgress = false;
 
 void chgPinInit() {
   cpStep = 0; cpLen = 0; cpBuf[0] = 0; cpNew[0] = 0; cpShake = 0;
+  strictSetupInProgress = settings.strictSecurity && strlen(settings.pin) != 8;
+}
+
+static uint8_t cpTargetLength() {
+  if (cpStep == 0) return strlen(settings.pin);
+  return settings.strictSecurity ? 8 : 4;
 }
 
 // ── Keypad geometry ───────────────────────────────────────────
@@ -58,12 +65,15 @@ void drawChgPin() {
   };
   textCenter(STATUS_H + NAV_H + 8, titles[cpStep], 2, C_WHITE);
 
-  // 4 dots
+  // Display the number of digits required for the current step.
   int16_t cx = LCD_WIDTH / 2;
   int16_t dy = STATUS_H + NAV_H + 40;
   int16_t shake = (millis() < cpShake) ? ((millis() / 40) % 2 ? -8 : 8) : 0;
-  for (int i = 0; i < 4; i++) {
-    int16_t x = cx - 54 + i * 36 + shake;
+  uint8_t digits = cpTargetLength();
+  int16_t spacing = digits == 8 ? 26 : 36;
+  int16_t startX = cx - ((digits - 1) * spacing) / 2;
+  for (uint8_t i = 0; i < digits; i++) {
+    int16_t x = startX + i * spacing + shake;
     if (i < cpLen)
       gfx->fillCircle(x, dy, 9, (millis() < cpShake) ? C_GRAY_3 : C_WHITE);
     else
@@ -74,9 +84,9 @@ void drawChgPin() {
   flushScreen();
 }
 
-// Process a completed 4-digit entry for the current step.
+// Process a completed PIN entry for the current step.
 static void cpProcess() {
-  cpBuf[4] = 0;
+  cpBuf[cpLen] = 0;
   if (cpStep == 0) {                       // verify current
     if (strcmp(cpBuf, settings.pin) == 0) {
       cpStep = 1; cpLen = 0; cpBuf[0] = 0;
@@ -95,7 +105,9 @@ static void cpProcess() {
         drawChgPin();
         return;
       }
-      strncpy(settings.pin, cpNew, 4); settings.pin[4] = 0;
+      strncpy(settings.pin, cpNew, sizeof(settings.pin) - 1);
+      settings.pin[sizeof(settings.pin) - 1] = 0;
+      strictSetupInProgress = false;
       saveSettings();
       gfx->fillScreen(C_BLACK); drawStatusBar();
       textCenter(LCD_HEIGHT/2 - 16, "PIN CHANGED", 3, C_WHITE);
@@ -114,6 +126,10 @@ void onTapChgPin(int16_t tx, int16_t ty) {
   // Back
   if (ty >= STATUS_H + 2 && ty < STATUS_H + NAV_H - 2
       && tx >= SAFE_PAD && tx < SAFE_PAD + 46) {
+    if (strictSetupInProgress) {
+      settings.strictSecurity = false;
+      saveSettings();
+    }
     popNav(); return;
   }
   for (uint8_t i = 0; i < 12; i++) {
@@ -128,10 +144,10 @@ void onTapChgPin(int16_t tx, int16_t ty) {
       if (cpLen) cpLen--;
       cpBuf[cpLen] = 0;
     } else if (strcmp(k, "OK") == 0) {
-      if (cpLen == 4) { cpProcess(); return; }
-    } else if (cpLen < 4) {
+      if (cpLen == cpTargetLength()) { cpProcess(); return; }
+    } else if (cpLen < cpTargetLength()) {
       cpBuf[cpLen++] = k[0]; cpBuf[cpLen] = 0;
-      if (cpLen == 4) { cpProcess(); return; }
+      if (cpLen == cpTargetLength()) { cpProcess(); return; }
     }
     drawChgPin();
     return;

@@ -1,5 +1,5 @@
 // =============================================================
-//  screen_pin.ino  —  4-digit PIN keypad  (monochrome)
+//  screen_pin.ino  —  PIN keypad  (monochrome)
 //
 //  Correct PIN advances directly to HOME (bug fix — used to
 //  bounce back to LOCK).
@@ -25,8 +25,13 @@ int16_t pinYOffset = 0;
 int16_t pkX(uint8_t c) { return PK_X0 + c * (PK_W + PK_G); }
 int16_t pkY(uint8_t r) { return PK_Y0 + pinYOffset + r * (PK_H + PK_G); }
 
+static uint8_t currentPinLength() {
+  uint8_t length = strlen(settings.pin);
+  return length == 8 ? 8 : 4;
+}
+
 void drawPinInputBox() {
-  // Clean header + four dots — no boxy outline.
+  // Clean header + PIN dots — no boxy outline.
   int16_t y = STATUS_H + 16 + pinYOffset;
   textCenter(y, "Enter PIN", 3, C_WHITE);
 
@@ -35,8 +40,11 @@ void drawPinInputBox() {
   int16_t shake = (millis() < shakeUntil)
                   ? ((millis() / 40) % 2 ? -8 : 8) : 0;
 
-  for (int i = 0; i < 4; i++) {
-    int16_t x = cx - 66 + i * 44 + shake;
+  uint8_t digits = currentPinLength();
+  int16_t spacing = digits == 8 ? 26 : 44;
+  int16_t startX = cx - ((digits - 1) * spacing) / 2;
+  for (uint8_t i = 0; i < digits; i++) {
+    int16_t x = startX + i * spacing + shake;
     if (i < pinLen) {
       // Filled dot — red while the wrong-PIN shake plays, blue otherwise
       uint16_t col = (millis() < shakeUntil) ? C_RED : C_BLUE;
@@ -164,6 +172,7 @@ void onTapPin(int16_t tx, int16_t ty) {
     if (strcmp(k, "BS") == 0) {
       if (pinLen) pinLen--;
     } else if (strcmp(k, "OK") == 0) {
+      if (pinLen != currentPinLength()) { drawPin(); return; }
       pinEntry[pinLen] = 0;
       if (strcmp(pinEntry, settings.pin) == 0 && unlockVaultWithProgress()) {
         pinLen = 0;
@@ -183,10 +192,10 @@ void onTapPin(int16_t tx, int16_t ty) {
         pinLen = 0;
         ledSet(0xFF0000, 400);
       }
-    } else if (pinLen < 4) {
+    } else if (pinLen < currentPinLength()) {
       pinEntry[pinLen++] = k[0];
-      if (pinLen == 4) {
-        pinEntry[4] = 0;
+      if (pinLen == currentPinLength()) {
+        pinEntry[pinLen] = 0;
         if (strcmp(pinEntry, settings.pin) == 0 && unlockVaultWithProgress()) {
           pinLen = 0;
           pinRegisterSuccess();

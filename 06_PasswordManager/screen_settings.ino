@@ -23,7 +23,7 @@ void typeViaHID(const char *s);   // defined in 06_PasswordManager.ino
 
 // ── Scrolling support ────────────────────────────────────────
 int32_t  settingsScrollY = 0;
-#define  SET_ROW_COUNT   11
+#define  SET_ROW_COUNT   12
 #define  SET_ROW_STEP    (SET_ITEM_H + 8)
 
 // Right-aligned value labels for the "value + chevron" rows
@@ -142,6 +142,7 @@ void drawSettings() {
     {"Devices",         2, false, 0, nullptr},
     {"USB HID",         0, settings.usbHidEnabled,   0, nullptr},
     {"Android",         0, settings.androidFix,      0, nullptr},
+    {"Strict security", 0, settings.strictSecurity,  0, nullptr},
     {"Auto-Lock",       3, false, 0, autoLockLabel()},
     {"Brightness",      1, false, settings.brightness, nullptr},
     {"Change PIN",      2, false, 0, nullptr},
@@ -238,8 +239,11 @@ static void drawResetGate(const char *buf, uint8_t len) {
   textCenter(STATUS_H + NAV_H + 10, "Enter PIN to confirm", 2, C_WHITE);
 
   int16_t cx = LCD_WIDTH / 2, dy = STATUS_H + NAV_H + 46;
-  for (int i = 0; i < 4; i++) {
-    int16_t x = cx - 54 + i * 36;
+  uint8_t digits = strlen(settings.pin) == 8 ? 8 : 4;
+  int16_t spacing = digits == 8 ? 26 : 36;
+  int16_t startX = cx - ((digits - 1) * spacing) / 2;
+  for (uint8_t i = 0; i < digits; i++) {
+    int16_t x = startX + i * spacing;
     if (i < len) gfx->fillCircle(x, dy, 9, C_WHITE);
     else         gfx->drawCircle(x, dy, 9, C_GRAY_3);
   }
@@ -264,7 +268,8 @@ static void drawResetGate(const char *buf, uint8_t len) {
 }
 
 static bool settingsAskPin() {
-  char buf[5] = {0}; uint8_t len = 0;
+  char buf[9] = {0}; uint8_t len = 0;
+  uint8_t digits = strlen(settings.pin) == 8 ? 8 : 4;
   for (;;) {
     drawResetGate(buf, len);
     int16_t tx, ty;
@@ -285,11 +290,11 @@ static bool settingsAskPin() {
         if (len) buf[--len] = 0;
       } else if (strcmp(k, "OK") == 0) {
         // require 4 digits — handled by the auto-check below
-      } else if (len < 4) {
+      } else if (len < digits) {
         buf[len++] = k[0]; buf[len] = 0;
       }
-      if (len == 4) {
-        buf[4] = 0;
+      if (len == digits) {
+        buf[len] = 0;
         if (strcmp(buf, settings.pin) == 0) { ledSet(0x00FF00, 200); return true; }
         ledSet(0xFF0000, 400);             // wrong — clear and retry
         len = 0; buf[0] = 0;
@@ -429,6 +434,22 @@ void onTapSettings(int16_t tx, int16_t ty) {
     hidUsbSetAndroidFix(settings.androidFix ? 1 : 0);
     saveSettings();
     drawSettings(); return;
+  }
+  y += step;
+
+  // Enabling Strict security opens the PIN change flow and requires an 8-digit PIN.
+  if (ty >= y && ty < y + SET_ITEM_H) {
+    if (settings.strictSecurity) {
+      settings.strictSecurity = false;
+      saveSettings();
+      drawSettings();
+    } else {
+      settings.strictSecurity = true;
+      saveSettings();
+      chgPinInit();
+      pushNav(SCR_CHGPIN);
+    }
+    return;
   }
   y += step;
 

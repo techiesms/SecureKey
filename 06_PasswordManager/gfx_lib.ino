@@ -35,7 +35,9 @@ static const uint16_t AV_COLS[6] = {
   0xF2CD,   // coral
 };
 uint16_t avatarColor(char letter) {
-  return AV_COLS[(uint8_t)toupper(letter) % 6];
+  uint8_t index = (uint8_t)toupper(letter) % 6;
+  if (index == 0) return settings.strictSecurity ? C_RED : 0x4D9F;
+  return AV_COLS[index];
 }
 
 // ── Text helpers ─────────────────────────────────────────────

@@ -199,7 +199,7 @@ void devsRemove(uint8_t idx) {
 }
 
 // PIN
-char     pinEntry[5] = {0};
+char     pinEntry[9] = {0};
 uint8_t  pinLen      = 0;
 uint32_t shakeUntil  = 0;
 uint32_t unlockUntil = 0;
@@ -229,7 +229,11 @@ uint16_t  editingId = 0;     // 0 = adding new
 
 // User settings (loaded from NVS) — USB HID defaults ON so typing works
 // out-of-the-box when plugged into a PC.
-UserSettings settings = { 140, false, true, "1234", 30, false };
+UserSettings settings = { 140, false, true, "1234", 30, false, false };
+
+uint16_t uiAccentColor() {
+  return settings.strictSecurity ? C_RED : 0x4D9F;
+}
 
 // Idle tracking for auto-lock (refreshed on every touch in pollTouch)
 uint32_t   lastActivityMs = 0;
@@ -397,6 +401,10 @@ void popNav() {
 }
 
 void popToLock() {
+  if (settings.strictSecurity && strlen(settings.pin) != 8) {
+    settings.strictSecurity = false;
+    saveSettings();
+  }
   dbLock();
   homeExitReorder();         // never leave the home in arrange mode
   navTop = 0;
@@ -695,10 +703,16 @@ void loadSettings() {
   settings.usbHidEnabled  = prefs.getBool ("usb",  true);
   settings.autoLockSec    = prefs.getUChar("alock", 30);
   settings.androidFix     = prefs.getBool ("afix", false);
+  settings.strictSecurity = prefs.getBool ("strict", false);
   pinFails                = prefs.getUChar("pinf",  0);
   String p = prefs.getString("pin", "1234");
-  strncpy(settings.pin, p.c_str(), 4); settings.pin[4] = 0;
+  strncpy(settings.pin, p.c_str(), sizeof(settings.pin) - 1);
+  settings.pin[sizeof(settings.pin) - 1] = 0;
   prefs.end();
+  if (settings.strictSecurity && strlen(settings.pin) != 8) {
+    settings.strictSecurity = false;
+    saveSettings();
+  }
   hidBleSetAndroidFix(settings.androidFix ? 1 : 0);
   hidUsbSetAndroidFix(settings.androidFix ? 1 : 0);
 }
@@ -709,6 +723,7 @@ void saveSettings() {
   prefs.putBool  ("usb",  settings.usbHidEnabled);
   prefs.putUChar ("alock", settings.autoLockSec);
   prefs.putBool  ("afix", settings.androidFix);
+  prefs.putBool  ("strict", settings.strictSecurity);
   prefs.putString("pin",  settings.pin);
   prefs.end();
 }
@@ -892,6 +907,10 @@ void setup() {
 // through them left the FT3168 wedged ("touch randomly stops working" in QA).
 // All touch is ignored while off (see dispatchTap); only the button wakes.
 void screenSleep() {
+  if (settings.strictSecurity && strlen(settings.pin) != 8) {
+    settings.strictSecurity = false;
+    saveSettings();
+  }
   dbLock();
   homeExitReorder();
   navTop = 0; navStack[0] = SCR_LOCK; current = SCR_LOCK; pinLen = 0;

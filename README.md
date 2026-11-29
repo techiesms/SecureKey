@@ -59,7 +59,7 @@ To the computer it just looks like someone typing — **no app, no browser exten
 | | Feature | What it does |
 |---|---|---|
 | ⌨️ | **Dual‑transport typing** | Types passwords as real keystrokes over **USB‑C HID** *and* **Bluetooth LE HID** — both can be live at once. |
-| 🔢 | **PIN lock + brute‑force backoff** | 4‑digit unlock with escalating lockout (30 s → 60 s → 2 m → 5 m) that survives reboots. |
+| 🔢 | **PIN lock + brute‑force backoff** | 4‑digit unlock by default, optional Strict security mode with an 8‑digit PIN, plus escalating lockout (30 s → 60 s → 2 m → 5 m). |
 | 📶 | **On‑device BLE pairing gate** | A connecting phone is *blocked* until you tap **Accept** on the device. Reject, or **Block for 5 min**. Shows the peer's Bluetooth address. |
 | 🗂️ | **30,000‑entry vault** | Fixed‑size binary records on FFat, with a PSRAM index so the list scrolls instantly. |
 | 🔎 | **Instant search & favorites** | Live filtering with an on‑screen keyboard, plus a ❤️ favorites view. |
@@ -243,6 +243,9 @@ The vault stores each fixed‑size 256‑byte record inside an authenticated AES
 
 ### 🛡️ PIN lockout backoff
 Wrong PINs trigger an **escalating, persisted** lockout (30 s → 60 s → 2 m → 5 m). The fail count lives in NVS, so power‑cycling doesn't reset the penalty — a brute‑force attacker can't just yank power to retry instantly.
+
+### 🔴 Strict security mode
+Settings → **Strict security** requires an 8‑digit PIN. Enabling it immediately opens the Change PIN flow; the mode is not kept if the required 8‑digit PIN is not completed. While enabled, the normal blue UI accent and SecureKey logo accent are rendered red.
 
 ### 🌐 Wi‑Fi import/export portal
 Bulk data entry on a touchscreen is painful, so Settings can launch a **SoftAP + captive‑portal web app**. You join its Wi‑Fi, open the page, enter a one‑time code, and paste a CSV (Chrome/Google password exports auto‑detected) or export your vault. Every entry requires title + username + password — enforced both in the browser and server‑side.
