@@ -15,7 +15,8 @@
 
 // One specific accent: the BLE icon turns blue when Bluetooth is on,
 // so the user can tell BLE-pairing state at a glance.
-#define C_BLUE     0x4D9F   // sky-blue (RGB565)
+uint16_t uiAccentColor();
+#define C_BLUE     uiAccentColor() // blue normally, red in Strict security mode
 
 // Red accent: a favorited entry's heart fills red.
 #define C_RED      0xF800   // pure red (RGB565)
@@ -106,8 +107,9 @@ struct UserSettings {
   uint8_t brightness;       // 20–250
   bool    bleEnabled;
   bool    usbHidEnabled;
-  char    pin[5];           // 4 digits + null
+  char    pin[9];           // 4 or 8 digits + null terminator
   uint8_t autoLockSec;      // 0=off, else 15/30/60/120 s idle → re-lock
                             // (screen stays ON — sleep modes were removed)
   bool    androidFix;       // swap @ / " keycodes for UK/Android BLE hosts
+  bool    strictSecurity;   // require an 8-digit PIN and use the red UI accent
 };

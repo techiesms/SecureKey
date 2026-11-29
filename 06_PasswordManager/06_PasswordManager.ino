@@ -1,8 +1,8 @@
 /*
  * SecureKey — Hardware Password Manager  (monochrome edition)
  * ─────────────────────────────────────────────────────────────────────
- *  Board   : MaTouch ESP32-S3 AMOLED 1.8"  (368×448, SH8601 QSPI)
- *  Touch   : FT3168 capacitive
+ *  Board   : Waveshare ESP32-S3 Touch AMOLED 1.8" V2 (368×448, CO5300 QSPI)
+ *  Touch   : CST820 capacitive
  *  Store   : FFat /db.bin   (256 B/record × MAX_PASSWORDS = 30000)
  *  Setings : NVS  "skset" namespace
  *
@@ -70,6 +70,7 @@ extern "C" {
 #include <Preferences.h>
 #include "pin_config.h"
 #include "theme.h"
+#include "vault_crypto.h"
 #include "esp_system.h"     // esp_reset_reason() — logged at boot
 
 // HID transports are isolated to hid_usb.cpp / hid_ble.cpp — see above
@@ -77,11 +78,33 @@ extern "C" {
 // ── Hardware objects ─────────────────────────────────────────────────
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
     LCD_CS, LCD_SCK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3);
-Arduino_GFX    *out = new Arduino_SH8601(
-    bus, LCD_RST, 0, false, LCD_WIDTH, LCD_HEIGHT);
+Arduino_GFX *out = new Arduino_CO5300(
+  bus, LCD_RST, 0, false, LCD_WIDTH, LCD_HEIGHT, 16, 0, 0, 0);
 Arduino_Canvas *gfx = new Arduino_Canvas(LCD_WIDTH, LCD_HEIGHT, out);
 Adafruit_NeoPixel led(RGB_LED_COUNT, RGB_LED_PIN, NEO_GRB + NEO_KHZ800);
 Preferences      prefs;
+
+static uint8_t ioxOutput = 0;
+static bool ioxWrite(uint8_t reg, uint8_t value) {
+  Wire.beginTransmission(IOX_ADDR); Wire.write(reg); Wire.write(value);
+  return Wire.endTransmission() == 0;
+}
+static void ioxSet(uint8_t mask, bool high) {
+  if (high) ioxOutput |= mask; else ioxOutput &= (uint8_t)~mask;
+  ioxWrite(0x01, ioxOutput);
+}
+static bool initWaveshareV2Board() {
+  Wire.begin(IIC_SDA, IIC_SCL, 400000);
+  if (!ioxWrite(0x03, 0x00)) {
+    Serial.println("[BOARD] TCA9554 not found at 0x20"); return false;
+  }
+  ioxOutput = IOX_LCD_RST | IOX_PWR_EN | IOX_TP_RST;
+  ioxWrite(0x01, ioxOutput); delay(100);
+  ioxOutput = 0; ioxWrite(0x01, ioxOutput); delay(300);
+  ioxOutput = IOX_LCD_RST | IOX_PWR_EN | IOX_TP_RST;
+  ioxWrite(0x01, ioxOutput); delay(100);
+  Serial.println("[BOARD] Waveshare V2 TCA9554 ready"); return true;
+}
 
 inline void flushScreen() { gfx->flush(); }
 
@@ -176,7 +199,7 @@ void devsRemove(uint8_t idx) {
 }
 
 // PIN
-char     pinEntry[5] = {0};
+char     pinEntry[9] = {0};
 uint8_t  pinLen      = 0;
 uint32_t shakeUntil  = 0;
 uint32_t unlockUntil = 0;
@@ -206,7 +229,11 @@ uint16_t  editingId = 0;     // 0 = adding new
 
 // User settings (loaded from NVS) — USB HID defaults ON so typing works
 // out-of-the-box when plugged into a PC.
-UserSettings settings = { 140, false, true, "1234", 30, false };
+UserSettings settings = { 140, false, true, "1234", 30, false, false };
+
+uint16_t uiAccentColor() {
+  return settings.strictSecurity ? C_RED : 0x4D9F;
+}
 
 // Idle tracking for auto-lock (refreshed on every touch in pollTouch)
 uint32_t   lastActivityMs = 0;
@@ -244,6 +271,7 @@ void drawFlash();     void onTapFlash(int16_t,int16_t);
 void drawDevices();   void onTapDevices(int16_t,int16_t);   void devicesInit();
 void drawAll();
 void drawStatusBar();
+void showCryptoProgress(const char *message);
 void pollTouch();
 void popToLock();
 void screenSleep();
@@ -268,13 +296,37 @@ void bleConnectGate();                         // on-device Accept/Reject/Block 
 // before the definitions (storage.ino).
 void dbSeed();
 void dbLoadIndex();
+bool dbUnlock(const char *passphrase);
+bool dbRekey(const char *newPassphrase);
+void dbLock();
 bool dbAppend(const PassRecord &rec);
+bool dbUpdate(uint16_t id, const PassRecord &rec);
 bool dbLoadRecord(uint16_t id, PassRecord &out);
 
 // PIN lockout helpers (defined later in this file)
 void pinRegisterFail();
 void pinRegisterSuccess();
 uint32_t pinLockRemaining();    // seconds left, 0 if unlocked
+
+void showCryptoProgress(const char *message) {
+  gfx->fillScreen(C_BLACK);
+  drawStatusBar();
+  textCenter(STATUS_H + 92, "SECURE VAULT", 3, C_WHITE);
+  if (strstr(message, "protection")) {
+    textCenter(STATUS_H + 140, "AES KEY PROTECTION", 2, C_BLUE);
+    textCenter(STATUS_H + 168, "IN PROGRESS...", 2, C_BLUE);
+  } else {
+    textCenter(STATUS_H + 140, "AES DECRYPTION", 2, C_BLUE);
+    textCenter(STATUS_H + 168, "IN PROGRESS...", 2, C_BLUE);
+  }
+  textCenter(STATUS_H + 210, "Please wait...", 1, C_GRAY_4);
+  flushScreen();
+}
+
+bool unlockVaultWithProgress() {
+  showCryptoProgress("AES decryption in progress...");
+  return dbUnlock(settings.pin);
+}
 
 // ── Screen dispatch ──────────────────────────────────────────────────
 void drawAll() {
@@ -349,6 +401,11 @@ void popNav() {
 }
 
 void popToLock() {
+  if (settings.strictSecurity && strlen(settings.pin) != 8) {
+    settings.strictSecurity = false;
+    saveSettings();
+  }
+  dbLock();
   homeExitReorder();         // never leave the home in arrange mode
   navTop = 0;
   navStack[0] = SCR_LOCK;
@@ -646,10 +703,16 @@ void loadSettings() {
   settings.usbHidEnabled  = prefs.getBool ("usb",  true);
   settings.autoLockSec    = prefs.getUChar("alock", 30);
   settings.androidFix     = prefs.getBool ("afix", false);
+  settings.strictSecurity = prefs.getBool ("strict", false);
   pinFails                = prefs.getUChar("pinf",  0);
   String p = prefs.getString("pin", "1234");
-  strncpy(settings.pin, p.c_str(), 4); settings.pin[4] = 0;
+  strncpy(settings.pin, p.c_str(), sizeof(settings.pin) - 1);
+  settings.pin[sizeof(settings.pin) - 1] = 0;
   prefs.end();
+  if (settings.strictSecurity && strlen(settings.pin) != 8) {
+    settings.strictSecurity = false;
+    saveSettings();
+  }
   hidBleSetAndroidFix(settings.androidFix ? 1 : 0);
   hidUsbSetAndroidFix(settings.androidFix ? 1 : 0);
 }
@@ -660,6 +723,7 @@ void saveSettings() {
   prefs.putBool  ("usb",  settings.usbHidEnabled);
   prefs.putUChar ("alock", settings.autoLockSec);
   prefs.putBool  ("afix", settings.androidFix);
+  prefs.putBool  ("strict", settings.strictSecurity);
   prefs.putString("pin",  settings.pin);
   prefs.end();
 }
@@ -707,10 +771,7 @@ void setup() {
 
   led.begin();  led.setBrightness(40);  led.clear(); led.show();
 
-  pinMode(LCD_EN, OUTPUT);  digitalWrite(LCD_EN, HIGH);  delay(50);
-  pinMode(TP_RST, OUTPUT);
-  digitalWrite(TP_RST, LOW); delay(10);
-  digitalWrite(TP_RST, HIGH); delay(100);
+  initWaveshareV2Board();
 
   if (!gfx->begin()) {
     // The PSRAM double-buffer canvas could not initialise — almost always
@@ -759,7 +820,6 @@ void setup() {
   bootRevealIn();
   uint32_t bootSplashMs = millis();
 
-  Wire.begin(IIC_SDA, IIC_SCL, 400000);
   pinMode(USER_BTN_PIN, INPUT_PULLUP);
 
   // FT3168 warm-up: fresh out of reset the touch controller can stay silent
@@ -770,15 +830,15 @@ void setup() {
   {
     bool ack = false;
     for (uint32_t t0 = millis(); millis() - t0 < 600 && !ack; ) {
-      Wire.beginTransmission((uint8_t)FT3168_ADDR);
+      Wire.beginTransmission((uint8_t)CST820_ADDR);
       ack = (Wire.endTransmission() == 0);
       if (!ack) delay(25);
     }
     if (!ack) {
-      digitalWrite(TP_RST, LOW);  delay(8);
-      digitalWrite(TP_RST, HIGH); delay(150);
+      ioxSet(IOX_TP_RST, false);  delay(8);
+      ioxSet(IOX_TP_RST, true); delay(150);
     }
-    Serial.printf("[TOUCH] FT3168 %s\n", ack ? "ready" : "reset-pulsed");
+    Serial.printf("[TOUCH] CST820 %s\n", ack ? "ready" : "reset-pulsed");
   }
 
   Serial.printf("[MEM] PSRAM free: %u\n", ESP.getFreePsram());
@@ -799,8 +859,7 @@ void setup() {
   if (!FFat.begin(true)) {
     Serial.println("ERROR: FFat mount failed");
   } else {
-    dbLoadIndex();
-    Serial.printf("[DB] %u passwords loaded\n", passwordCount);
+    Serial.println("[DB] Vault remains locked until the PIN is verified");
   }
 
   // Keep the logo a beat (it's been up during init), play the booting dots,
@@ -848,6 +907,11 @@ void setup() {
 // through them left the FT3168 wedged ("touch randomly stops working" in QA).
 // All touch is ignored while off (see dispatchTap); only the button wakes.
 void screenSleep() {
+  if (settings.strictSecurity && strlen(settings.pin) != 8) {
+    settings.strictSecurity = false;
+    saveSettings();
+  }
+  dbLock();
   homeExitReorder();
   navTop = 0; navStack[0] = SCR_LOCK; current = SCR_LOCK; pinLen = 0;
   drawAll();

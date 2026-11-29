@@ -2,18 +2,151 @@
 //  storage.ino  —  FFat binary password database
 //
 //  File:  /db.bin
-//  Format: fixed-size PassRecord records (256 bytes each).
+//  Format: authenticated encrypted VaultRecordEnvelope records.
 //  Index: loaded into PSRAM at boot (ListItem array, 64 bytes/entry).
 //  Max entries: MAX_PASSWORDS (30000).  30000×256 ≈ 7.3 MB on FAT.
 // =============================================================
 
 #define DB_PATH  "/db.bin"
+#define DB_TMP_PATH "/db_tmp.bin"
+#define DB_BACKUP_PATH "/db_backup.bin"
+
+#include "vault_crypto.h"
+
+static bool dbReadEnvelope(File &file, VaultRecordEnvelope &envelope) {
+  return file.read((uint8_t *)&envelope, sizeof(envelope)) == sizeof(envelope);
+}
+
+static bool dbIsLegacyPlaintext() {
+  File f = FFat.open(DB_PATH, "r");
+  if (!f) return false;
+  VaultRecordEnvelope envelope;
+  bool encrypted = f.size() >= (int)sizeof(envelope) && dbReadEnvelope(f, envelope) &&
+                   envelope.magic == VAULT_RECORD_MAGIC &&
+                   envelope.version == VAULT_RECORD_VERSION;
+  f.close();
+  return !encrypted;
+}
+
+static bool dbMigrateLegacyPlaintext() {
+  if (!FFat.exists(DB_PATH) || !dbIsLegacyPlaintext()) return true;
+  File src = FFat.open(DB_PATH, "r");
+  File dst = FFat.open(DB_TMP_PATH, "w");
+  if (!src || !dst) {
+    if (src) src.close();
+    if (dst) dst.close();
+    return false;
+  }
+  PassRecord record;
+  VaultRecordEnvelope envelope;
+  bool ok = true;
+  while (src.available() >= RECORD_SIZE) {
+    if (src.read((uint8_t *)&record, RECORD_SIZE) != RECORD_SIZE ||
+        !vaultCryptoEncrypt(record, envelope) ||
+        dst.write((const uint8_t *)&envelope, sizeof(envelope)) != sizeof(envelope)) {
+      ok = false;
+      break;
+    }
+    vaultCryptoClear(&record, sizeof(record));
+  }
+  src.close();
+  dst.flush();
+  dst.close();
+  if (!ok) {
+    FFat.remove(DB_TMP_PATH);
+    return false;
+  }
+  FFat.remove(DB_PATH);
+  return FFat.rename(DB_TMP_PATH, DB_PATH);
+}
+
+static bool dbMigrateToRandomKey(const char *pin) {
+  if (!vaultCryptoIsLegacyKey()) return true;
+  if (!vaultCryptoBeginRandomMigration()) return false;
+
+  if (!FFat.exists(DB_PATH)) {
+    return vaultCryptoCommitRandomMigration(pin);
+  }
+
+  File src = FFat.open(DB_PATH, "r");
+  File dst = FFat.open(DB_TMP_PATH, "w");
+  if (!src || !dst) {
+    if (src) src.close();
+    if (dst) dst.close();
+    vaultCryptoAbortRandomMigration();
+    return false;
+  }
+
+  VaultRecordEnvelope envelope;
+  PassRecord record;
+  bool ok = true;
+  while (src.available() >= (int)sizeof(envelope)) {
+    if (!dbReadEnvelope(src, envelope) || !vaultCryptoDecrypt(envelope, record) ||
+        !vaultCryptoEncryptPending(record, envelope) ||
+        dst.write((uint8_t *)&envelope, sizeof(envelope)) != sizeof(envelope)) {
+      ok = false;
+      break;
+    }
+    vaultCryptoClear(&record, sizeof(record));
+  }
+  src.close();
+  dst.flush();
+  dst.close();
+
+  if (!ok) {
+    FFat.remove(DB_TMP_PATH);
+    vaultCryptoAbortRandomMigration();
+    return false;
+  }
+
+  FFat.remove(DB_BACKUP_PATH);
+  if (!FFat.rename(DB_PATH, DB_BACKUP_PATH) ||
+      !FFat.rename(DB_TMP_PATH, DB_PATH)) {
+    FFat.remove(DB_PATH);
+    FFat.rename(DB_BACKUP_PATH, DB_PATH);
+    FFat.remove(DB_TMP_PATH);
+    vaultCryptoAbortRandomMigration();
+    return false;
+  }
+
+  if (!vaultCryptoCommitRandomMigration(pin)) {
+    FFat.remove(DB_PATH);
+    FFat.rename(DB_BACKUP_PATH, DB_PATH);
+    vaultCryptoAbortRandomMigration();
+    return false;
+  }
+  FFat.remove(DB_BACKUP_PATH);
+  return true;
+}
+
+bool dbUnlock(const char *passphrase) {
+  if (!vaultCryptoUnlock(passphrase)) return false;
+  if (!dbMigrateLegacyPlaintext()) {
+    vaultCryptoLock();
+    return false;
+  }
+  if (!dbMigrateToRandomKey(passphrase)) {
+    vaultCryptoLock();
+    return false;
+  }
+  dbLoadIndex();
+  return true;
+}
+
+void dbLock() {
+  passwordCount = 0;
+  vaultCryptoLock();
+}
+
+bool dbRekey(const char *newPassphrase) {
+  return vaultCryptoChangePin(newPassphrase);
+}
 
 // ── Helpers ──────────────────────────────────────────────────
 static uint16_t dbCount() {
   File f = FFat.open(DB_PATH, "r");
   if (!f) return 0;
-  uint16_t n = (uint16_t)(f.size() / RECORD_SIZE);
+  uint16_t n = (uint16_t)(f.size() / sizeof(VaultRecordEnvelope));
   f.close();
   return n;
 }
@@ -21,12 +154,14 @@ static uint16_t dbCount() {
 // ── Load index into PSRAM ────────────────────────────────────
 void dbLoadIndex() {
   passwordCount = 0;
+  if (!vaultCryptoIsUnlocked()) return;
   File f = FFat.open(DB_PATH, "r");
   if (!f) return;
 
+  VaultRecordEnvelope envelope;
   PassRecord rec;
-  while (f.available() >= RECORD_SIZE && passwordCount < MAX_PASSWORDS) {
-    f.read((uint8_t *)&rec, RECORD_SIZE);
+  while (f.available() >= (int)sizeof(envelope) && passwordCount < MAX_PASSWORDS) {
+    if (!dbReadEnvelope(f, envelope) || !vaultCryptoDecrypt(envelope, rec)) break;
     if (rec.deleted) continue;
     ListItem &li = passwordIndex[passwordCount++];
     li.id = rec.id;
@@ -41,12 +176,14 @@ void dbLoadIndex() {
 
 // ── Load a single full record by id ─────────────────────────
 bool dbLoadRecord(uint16_t id, PassRecord &out_rec) {
+  if (!vaultCryptoIsUnlocked()) return false;
   File f = FFat.open(DB_PATH, "r");
   if (!f) { Serial.println("[DB] dbLoadRecord: open failed"); return false; }
 
+  VaultRecordEnvelope envelope;
   PassRecord rec;
-  while (f.available() >= RECORD_SIZE) {
-    f.read((uint8_t *)&rec, RECORD_SIZE);
+  while (f.available() >= (int)sizeof(envelope)) {
+    if (!dbReadEnvelope(f, envelope) || !vaultCryptoDecrypt(envelope, rec)) break;
     if (rec.id == id && !rec.deleted) {
       out_rec = rec;
       f.close();
@@ -65,6 +202,7 @@ bool dbLoadRecord(uint16_t id, PassRecord &out_rec) {
 // if the file doesn't exist yet — falls back to "w" in that case,
 // flushes explicitly before close, and verifies bytes written.
 bool dbAppend(const PassRecord &rec) {
+  if (!vaultCryptoIsUnlocked()) return false;
   File f;
   if (FFat.exists(DB_PATH)) {
     f = FFat.open(DB_PATH, "a");
@@ -76,61 +214,79 @@ bool dbAppend(const PassRecord &rec) {
     return false;
   }
   size_t before = f.size();
-  size_t n = f.write((const uint8_t *)&rec, RECORD_SIZE);
+  VaultRecordEnvelope envelope;
+  if (!vaultCryptoEncrypt(rec, envelope)) { f.close(); return false; }
+  size_t n = f.write((const uint8_t *)&envelope, sizeof(envelope));
   f.flush();
   f.close();
-  if (n != RECORD_SIZE) {
+  if (n != sizeof(envelope)) {
     Serial.printf("[DB] ERROR: wrote only %u of %u bytes\n",
-                  (unsigned)n, (unsigned)RECORD_SIZE);
+                  (unsigned)n, (unsigned)sizeof(envelope));
     return false;
   }
   Serial.printf("[DB] Appended id=%u '%s'  (file was %u, now ~%u)\n",
                 rec.id, rec.title,
-                (unsigned)before, (unsigned)(before + RECORD_SIZE));
+                (unsigned)before, (unsigned)(before + sizeof(envelope)));
   return true;
 }
 
 // ── Mark record as deleted (soft delete) ────────────────────
 bool dbDelete(uint16_t id) {
+  if (!vaultCryptoIsUnlocked()) return false;
   // We rewrite the file with matching record deleted flag set
   File src = FFat.open(DB_PATH, "r");
   if (!src) return false;
-  File dst = FFat.open("/db_tmp.bin", "w");
+  File dst = FFat.open(DB_TMP_PATH, "w");
   if (!dst) { src.close(); return false; }
 
+  VaultRecordEnvelope envelope;
   PassRecord rec;
-  while (src.available() >= RECORD_SIZE) {
-    src.read((uint8_t *)&rec, RECORD_SIZE);
+  while (src.available() >= (int)sizeof(envelope)) {
+    if (!dbReadEnvelope(src, envelope) || !vaultCryptoDecrypt(envelope, rec)) {
+      src.close(); dst.close(); FFat.remove(DB_TMP_PATH); return false;
+    }
     if (rec.id == id) rec.deleted = 1;
-    dst.write((uint8_t *)&rec, RECORD_SIZE);
+    if (!vaultCryptoEncrypt(rec, envelope) ||
+        dst.write((uint8_t *)&envelope, sizeof(envelope)) != sizeof(envelope)) {
+      src.close(); dst.close(); FFat.remove(DB_TMP_PATH); return false;
+    }
   }
-  src.close(); dst.close();
+  src.close(); dst.flush(); dst.close();
   FFat.remove(DB_PATH);
-  FFat.rename("/db_tmp.bin", DB_PATH);
-  return true;
+  return FFat.rename(DB_TMP_PATH, DB_PATH);
 }
 
 // ── Update an existing record (rewrite file, replace matching id) ───
 bool dbUpdate(uint16_t id, const PassRecord &newRec) {
+  if (!vaultCryptoIsUnlocked()) return false;
   File src = FFat.open(DB_PATH, "r");
   if (!src) return false;
-  File dst = FFat.open("/db_tmp.bin", "w");
+  File dst = FFat.open(DB_TMP_PATH, "w");
   if (!dst) { src.close(); return false; }
 
+  VaultRecordEnvelope envelope;
   PassRecord rec; bool found = false;
-  while (src.available() >= RECORD_SIZE) {
-    src.read((uint8_t *)&rec, RECORD_SIZE);
+  while (src.available() >= (int)sizeof(envelope)) {
+    if (!dbReadEnvelope(src, envelope) || !vaultCryptoDecrypt(envelope, rec)) {
+      src.close(); dst.close(); FFat.remove(DB_TMP_PATH); return false;
+    }
+    VaultRecordEnvelope output;
     if (rec.id == id && !rec.deleted) {
       PassRecord up = newRec; up.id = id; up.deleted = 0;
-      dst.write((uint8_t *)&up, RECORD_SIZE);
+      if (!vaultCryptoEncrypt(up, output) ||
+          dst.write((uint8_t *)&output, sizeof(output)) != sizeof(output)) {
+        src.close(); dst.close(); FFat.remove(DB_TMP_PATH); return false;
+      }
       found = true;
     } else {
-      dst.write((uint8_t *)&rec, RECORD_SIZE);
+      if (dst.write((uint8_t *)&envelope, sizeof(envelope)) != sizeof(envelope)) {
+        src.close(); dst.close(); FFat.remove(DB_TMP_PATH); return false;
+      }
     }
   }
-  src.close(); dst.close();
+  src.close(); dst.flush(); dst.close();
   FFat.remove(DB_PATH);
-  FFat.rename("/db_tmp.bin", DB_PATH);
+  if (!FFat.rename(DB_TMP_PATH, DB_PATH)) return false;
   return found;
 }
 

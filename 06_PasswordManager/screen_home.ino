@@ -24,7 +24,7 @@ const HomeMenuItem HOME_ITEMS[HOME_N] = {
 };
 
 // Per-ITEM accent colour (follows the item as it moves between slots).
-static const uint16_t HOME_ACCENT[HOME_N] = { 0x4D9F, 0x362B, 0xF2CD, 0x9ADE };
+static const uint16_t HOME_ACCENT[HOME_N] = { 0x0000, 0x362B, 0xF2CD, 0x9ADE };
 
 // ── Slot ↔ item mapping (the user-arranged order) ────────────
 static uint8_t homeOrder[HOME_N] = { 0, 1, 2, 3 };   // homeOrder[slot] = item
@@ -119,7 +119,7 @@ static void drawHomeIcon(int16_t cx, int16_t cy, uint8_t type, uint16_t bg) {
 // ── Draw one tile at an explicit position ────────────────────
 static void drawHomeTileAt(int16_t x, int16_t y, uint8_t item,
                            bool pressed, bool editable) {
-  uint16_t ac = HOME_ACCENT[item];
+  uint16_t ac = item == 0 ? C_BLUE : HOME_ACCENT[item];
   uint16_t bg = pressed ? C_GRAY_2 : C_GRAY_1;
   uint16_t bd = (pressed || editable) ? ac : C_GRAY_2;
   gfx->fillRoundRect(x, y, HOME_TILE_W, HOME_TILE_H, 20, bg);

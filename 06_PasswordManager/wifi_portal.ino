@@ -172,13 +172,10 @@ static void portalHandleList() {
   portalSrv.setContentLength(CONTENT_LENGTH_UNKNOWN);
   portalSrv.send(200, "application/json", "");
   portalSrv.sendContent("[");
-  File f = FFat.open(DB_PATH, "r");
   bool first = true;
-  if (f) {
-    PassRecord rec;
-    while (f.available() >= RECORD_SIZE) {
-      f.read((uint8_t *)&rec, RECORD_SIZE);
-      if (rec.deleted) continue;
+  for (uint16_t i = 0; i < passwordCount; i++) {
+      PassRecord rec;
+      if (!dbLoadRecord(passwordIndex[i].id, rec)) continue;
       String item = (first ? "" : ",");
       first = false;
       item += "{\"id\":" + String(rec.id)
@@ -187,8 +184,6 @@ static void portalHandleList() {
             + ",\"pass\":\""  + jsonEsc(rec.password) + "\""
             + ",\"url\":\""   + jsonEsc(rec.url)      + "\"}";
       portalSrv.sendContent(item);
-    }
-    f.close();
   }
   portalSrv.sendContent("]");
   portalSrv.sendContent("");
@@ -228,17 +223,12 @@ static void portalHandleExport() {
   portalSrv.setContentLength(CONTENT_LENGTH_UNKNOWN);
   portalSrv.send(200, "text/csv", "");
   portalSrv.sendContent("title,username,password,url\n");
-  File f = FFat.open(DB_PATH, "r");
-  if (f) {
-    PassRecord rec;
-    while (f.available() >= RECORD_SIZE) {
-      f.read((uint8_t *)&rec, RECORD_SIZE);
-      if (rec.deleted) continue;
+  for (uint16_t i = 0; i < passwordCount; i++) {
+      PassRecord rec;
+      if (!dbLoadRecord(passwordIndex[i].id, rec)) continue;
       String line = csvField(rec.title) + "," + csvField(rec.username) + ","
                   + csvField(rec.password) + "," + csvField(rec.url) + "\n";
       portalSrv.sendContent(line);
-    }
-    f.close();
   }
   portalSrv.sendContent("");
 }

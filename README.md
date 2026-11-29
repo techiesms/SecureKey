@@ -18,6 +18,8 @@ Built on a 1.8" AMOLED touchscreen ESP32‑S3. No cloud. No app account. Your va
 
 > **SecureKey** is a DIY [hardware password manager](https://en.wikipedia.org/wiki/Password_manager) — a tiny touchscreen "keyboard emulator." Pick an entry, tap a field, and the device types it into whatever it's plugged into (PC over USB‑C) or paired with (phone/laptop over Bluetooth). Because it presents itself as a **HID keyboard**, it works on any OS with zero drivers, zero browser extensions, and zero software installed. The secrets live in flash on the device, behind a PIN — never synced, never uploaded.
 
+> **This branch targets the Waveshare ESP32-S3-Touch-AMOLED-1.8 V2** (`CO5300` display + `CST820` touch). It is not compatible with the original V1/MaTouch `SH8601` + `FT3168` pin map without changes.
+
 <p align="center">
   <img src="docs/img/showcase.svg" alt="SecureKey on-device screens — Lock, Home, and password Detail" width="100%">
   <br><sub><i>Illustrative renders of the on‑device UI · 368 × 448 AMOLED</i></sub>
@@ -57,7 +59,7 @@ To the computer it just looks like someone typing — **no app, no browser exten
 | | Feature | What it does |
 |---|---|---|
 | ⌨️ | **Dual‑transport typing** | Types passwords as real keystrokes over **USB‑C HID** *and* **Bluetooth LE HID** — both can be live at once. |
-| 🔢 | **PIN lock + brute‑force backoff** | 4‑digit unlock with escalating lockout (30 s → 60 s → 2 m → 5 m) that survives reboots. |
+| 🔢 | **PIN lock + brute‑force backoff** | 4‑digit unlock by default, optional Strict security mode with an 8‑digit PIN, plus escalating lockout (30 s → 60 s → 2 m → 5 m). |
 | 📶 | **On‑device BLE pairing gate** | A connecting phone is *blocked* until you tap **Accept** on the device. Reject, or **Block for 5 min**. Shows the peer's Bluetooth address. |
 | 🗂️ | **30,000‑entry vault** | Fixed‑size binary records on FFat, with a PSRAM index so the list scrolls instantly. |
 | 🔎 | **Instant search & favorites** | Live filtering with an on‑screen keyboard, plus a ❤️ favorites view. |
@@ -90,27 +92,43 @@ flowchart LR
 
 | Part | Detail |
 |------|--------|
-| **Board** | [MaTouch ESP32‑S3 1.8" AMOLED (FT3168)](https://www.makerfabs.com/) — ESP32‑S3 R8 |
+| **Board** | [Waveshare ESP32-S3-Touch-AMOLED-1.8 V2](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.8) — ESP32‑S3 R8 |
 | **MCU** | ESP32‑S3, dual‑core, **8 MB OPI PSRAM**, **16 MB flash** |
-| **Display** | 1.8" AMOLED, **368 × 448**, SH8601 controller over **QSPI** |
-| **Touch** | FT3168 capacitive, I²C |
-| **LED** | WS2812 (single RGB pixel) — status feedback |
+| **Display** | 1.8" AMOLED, **368 × 448**, CO5300 controller over **QSPI** |
+| **Touch** | CST820 capacitive, I²C at `0x15` |
+| **Reset/power** | TCA9554 I/O expander at `0x20` |
 | **USB** | USB‑C, native ESP32‑S3 (USB‑OTG / TinyUSB) |
 | **Power** | USB‑C, optional 3.7 V LiPo |
+
+### Waveshare V2 pin map
+
+The V2 port uses the Waveshare pin assignment, not the original MaTouch assignment:
+
+| Signal | GPIO |
+|---|---:|
+| LCD CS / SCLK | 12 / 11 |
+| LCD SDIO0–3 | 4 / 5 / 6 / 7 |
+| I²C SDA / SCL | 15 / 14 |
+| Touch interrupt | 21 |
+| TCA9554 | `0x20` |
+
+The CO5300 requires a **16-pixel column offset**, already configured in this branch.
 
 ---
 
 ## 🚀 Quick start
 
-### 1. Install the toolchain (use these **exact** versions)
+This branch has been compile-tested with Arduino IDE 2.3.x and Arduino-ESP32 2.0.16.
+
+### 1. Install the toolchain
 
 | Tool | Version | Where |
 |------|---------|-------|
 | Arduino IDE | 2.3.x | [arduino.cc](https://www.arduino.cc/en/software) |
 | `esp32` boards core | **2.0.16** | Boards Manager — do **not** use 3.x |
-| GFX Library for Arduino | **1.3.7** | Library Manager |
+| Arduino_GFX | a version containing `Arduino_CO5300` | Waveshare bundle or Library Manager |
 | NimBLE‑Arduino | **1.4.3** | Library Manager — do **not** use 2.x |
-| ESP32 BLE Keyboard (T‑vK) | latest | Library Manager *(+ 2 small patches, below)* |
+| ESP32 BLE Keyboard (T‑vK) | latest | GitHub repository *(+ 2 small patches, below)* |
 | Adafruit NeoPixel | latest | Library Manager |
 
 Add this Boards Manager URL first (**File → Preferences → Additional URLs**):
@@ -118,7 +136,7 @@ Add this Boards Manager URL first (**File → Preferences → Additional URLs**)
 https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
 ```
 
-### 2. Patch the BLE keyboard library (two one‑line edits)
+### 2. Install and patch the BLE keyboard library (two one-line edits)
 
 The stock **ESP32 BLE Keyboard** ships with the heavyweight Bluedroid backend and MITM‑required pairing, which break USB+BLE coexistence and silent‑fail on Windows/Android. In your `…/Arduino/libraries/ESP32_BLE_Keyboard/` copy:
 
@@ -132,6 +150,15 @@ The stock **ESP32 BLE Keyboard** ships with the heavyweight Bluedroid backend an
 + BLEDevice::setSecurityAuth(true, false, true);   // SC "Just Works" pairing
 ```
 
+If the downloaded SecureKey archive does not contain a `libraries/` folder, install the libraries manually into:
+
+```text
+~/Documents/Arduino/libraries/Arduino_GFX
+~/Documents/Arduino/libraries/ESP32_BLE_Keyboard
+```
+
+The GFX library must provide both `Arduino_CO5300` and `Display_Brightness()`.
+
 ### 3. Arduino IDE board settings (Tools menu)
 
 ```
@@ -141,10 +168,11 @@ Flash Size:         16MB (128Mb)
 Partition Scheme:   16M Flash (3MB APP/9.9MB FATFS)
 USB CDC On Boot:    Enabled
 USB Mode:           USB-OTG (TinyUSB)               ← REQUIRED for USB HID typing
-Upload Mode:        UART0 / Hardware CDC
 CPU Frequency:      240MHz
 Flash Mode:         QIO 80MHz
 ```
+
+For upload, hold **BOOT** while powering the board on or reconnecting USB, then select the newly appearing port. The other side button is **PWR**, not RESET.
 
 ### 4. Flash
 
@@ -210,17 +238,20 @@ sequenceDiagram
 ### 🔑 The Android `@`→`"` fix
 HID sends key *positions*, not characters. On a host set to a UK/Android layout, `Shift+2` is `"` (not `@`), and `@` lives on `Shift+'`. The **Android @ Fix** toggle swaps those two keycodes on the BLE path so symbols land correctly — the classic US↔UK keyboard difference, solved in firmware.
 
-### 🗂️ Storage: flat binary + PSRAM index
-The vault is **fixed‑size 256‑byte records** appended to a single FFat file (`db.bin`). At boot a compact 64‑byte **index** per entry is loaded into **PSRAM**, so searching, sorting, and scrolling never touch flash. Deletes are tombstoned; edits rewrite in place. This scales to **30,000 entries** (≈1.9 MB index in PSRAM, ≈7.3 MB on the 9 MB FAT partition).
+### 🗂️ Storage: authenticated vault + PSRAM index
+The vault stores each fixed‑size 256‑byte record inside an authenticated AES‑256‑GCM envelope in the FFat file (`db.bin`). Each envelope has its own random nonce and authentication tag. At boot the compact 64‑byte **index** per entry is loaded into **PSRAM** only after the PIN unlocks the vault. Deletes are tombstoned; edits rewrite in place. This scales to **30,000 entries**.
 
 ### 🛡️ PIN lockout backoff
 Wrong PINs trigger an **escalating, persisted** lockout (30 s → 60 s → 2 m → 5 m). The fail count lives in NVS, so power‑cycling doesn't reset the penalty — a brute‑force attacker can't just yank power to retry instantly.
+
+### 🔴 Strict security mode
+Settings → **Strict security** requires an 8‑digit PIN. Enabling it immediately opens the Change PIN flow; the mode is not kept if the required 8‑digit PIN is not completed. While enabled, the normal blue UI accent and SecureKey logo accent are rendered red.
 
 ### 🌐 Wi‑Fi import/export portal
 Bulk data entry on a touchscreen is painful, so Settings can launch a **SoftAP + captive‑portal web app**. You join its Wi‑Fi, open the page, enter a one‑time code, and paste a CSV (Chrome/Google password exports auto‑detected) or export your vault. Every entry requires title + username + password — enforced both in the browser and server‑side.
 
 ### ✋ Drag‑to‑rearrange home (touch state machine)
-The FT3168 driver feeds a tap/drag/swipe state machine. A **long‑press** on a home tile lifts it; it follows your finger; on release it drops into the nearest slot and the others shuffle to make room. The arrangement is saved to NVS and validated as a permutation on load.
+The CST820 driver feeds a tap/drag/swipe state machine. A **long‑press** on a home tile lifts it; it follows your finger; on release it drops into the nearest slot and the others shuffle to make room. The arrangement is saved to NVS and validated as a permutation on load.
 
 ### 🎨 Rendering on pure‑black AMOLED
 The UI is hand‑drawn into a **double‑buffered canvas** in PSRAM and flushed over QSPI — no LVGL, no flicker. Because AMOLED black is truly off, the theme leans into **glow halos** (banded radial gradients), color **letter‑avatars**, and a blue/red accent system on black.
@@ -239,7 +270,7 @@ The UI is hand‑drawn into a **double‑buffered canvas** in PSRAM and flushed 
 ├── hid_ble.cpp              BLE-HID keyboard (NimBLE) + @ fix     ← isolated translation unit
 │
 ├── storage.ino             FFat binary DB: append/load/delete/update/seed
-├── touch_input.ino         FT3168 reader + tap/drag/swipe/long-press state machine
+├── touch_input.ino         CST820 reader + tap/drag/swipe/long-press state machine
 ├── gfx_lib.ino             Drawing helpers: text, icons, glow, avatars, status/nav bars
 ├── keyboard.ino            On-screen keyboard (search + add/edit)
 │
@@ -266,9 +297,10 @@ The UI is hand‑drawn into a **double‑buffered canvas** in PSRAM and flushed 
 - Vault is **offline** and PIN‑gated; the screen locks on idle and on the physical button.
 - Brute‑force PIN backoff persists across reboots.
 - Bluetooth typing requires **explicit on‑device approval** per connection.
+- The database encryption key is a randomly generated 256-bit key. The PIN protects a separate AES-GCM-wrapped copy of that key; it is not the database key itself.
 
 **What it does *not* do yet** (PRs very welcome 🙏)
-- 🔓 The vault on flash is **not yet encrypted at rest**. A determined attacker with physical access and a flash reader could dump it. Roadmap: AES‑256 with a key derived from the PIN, plus ESP32 **Flash Encryption** + **Secure Boot v2**.
+- 🔓 ESP32 **Flash Encryption** and **Secure Boot v2** are not enabled yet. Without them, an attacker with sufficiently deep physical access may still inspect or modify flash/NVS contents.
 - The default PIN is `1234` — change it.
 
 Treat this as a **strong DIY / learning project**, not a certified security product. See the roadmap.
@@ -278,7 +310,7 @@ Treat this as a **strong DIY / learning project**, not a certified security prod
 ## 🛣️ Roadmap
 
 - [x] Touch UI, vault, USB + BLE HID, Wi‑Fi import, drag‑reorder
-- [ ] **AES‑256 encrypted vault** (key derived from PIN)
+- [x] **AES‑256-GCM encrypted vault** with a random database key and PIN-protected key wrapper
 - [ ] **Flash Encryption + Secure Boot v2** (one‑way fuses, release mode)
 - [ ] **TOTP / 2FA** code generator (HMAC‑SHA1)
 - [ ] **FIDO2 / WebAuthn** passkey (ECC P‑256)
@@ -296,7 +328,7 @@ Contributions, bug reports, and hardware ports are welcome — see **[CONTRIBUTI
 
 ## 🙌 Credits
 
-- [Makerfabs](https://www.makerfabs.com/) — MaTouch ESP32‑S3 AMOLED hardware
+- [Waveshare](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.8) — ESP32‑S3-Touch-AMOLED-1.8 V2 hardware
 - [moononournation/Arduino_GFX](https://github.com/moononournation/Arduino_GFX) — display driver
 - [h2zero/NimBLE‑Arduino](https://github.com/h2zero/NimBLE-Arduino) — lightweight BLE stack
 - [T‑vK/ESP32‑BLE‑Keyboard](https://github.com/T-vK/ESP32-BLE-Keyboard) — BLE HID keyboard
