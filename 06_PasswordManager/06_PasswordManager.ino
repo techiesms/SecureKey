@@ -267,6 +267,7 @@ void drawFlash();     void onTapFlash(int16_t,int16_t);
 void drawDevices();   void onTapDevices(int16_t,int16_t);   void devicesInit();
 void drawAll();
 void drawStatusBar();
+void showCryptoProgress(const char *message);
 void pollTouch();
 void popToLock();
 void screenSleep();
@@ -302,6 +303,26 @@ bool dbLoadRecord(uint16_t id, PassRecord &out);
 void pinRegisterFail();
 void pinRegisterSuccess();
 uint32_t pinLockRemaining();    // seconds left, 0 if unlocked
+
+void showCryptoProgress(const char *message) {
+  gfx->fillScreen(C_BLACK);
+  drawStatusBar();
+  textCenter(STATUS_H + 92, "SECURE VAULT", 3, C_WHITE);
+  if (strstr(message, "re-encryption")) {
+    textCenter(STATUS_H + 140, "AES RE-ENCRYPTION", 2, C_BLUE);
+    textCenter(STATUS_H + 168, "IN PROGRESS...", 2, C_BLUE);
+  } else {
+    textCenter(STATUS_H + 140, "AES DECRYPTION", 2, C_BLUE);
+    textCenter(STATUS_H + 168, "IN PROGRESS...", 2, C_BLUE);
+  }
+  textCenter(STATUS_H + 210, "Please wait...", 1, C_GRAY_4);
+  flushScreen();
+}
+
+bool unlockVaultWithProgress() {
+  showCryptoProgress("AES decryption in progress...");
+  return dbUnlock(settings.pin);
+}
 
 // ── Screen dispatch ──────────────────────────────────────────────────
 void drawAll() {
