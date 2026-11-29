@@ -165,7 +165,7 @@ void onTapPin(int16_t tx, int16_t ty) {
       if (pinLen) pinLen--;
     } else if (strcmp(k, "OK") == 0) {
       pinEntry[pinLen] = 0;
-      if (strcmp(pinEntry, settings.pin) == 0) {
+      if (strcmp(pinEntry, settings.pin) == 0 && dbUnlock(settings.pin)) {
         pinLen = 0;
         pinRegisterSuccess();
         ledSet(0x00FF00, 200);
@@ -187,7 +187,7 @@ void onTapPin(int16_t tx, int16_t ty) {
       pinEntry[pinLen++] = k[0];
       if (pinLen == 4) {
         pinEntry[4] = 0;
-        if (strcmp(pinEntry, settings.pin) == 0) {
+        if (strcmp(pinEntry, settings.pin) == 0 && dbUnlock(settings.pin)) {
           pinLen = 0;
           pinRegisterSuccess();
           ledSet(0x00FF00, 200);
